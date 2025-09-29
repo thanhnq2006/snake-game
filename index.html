@@ -1,101 +1,317 @@
-
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Snake Game</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Snake — Trò chơi con rắn (Single-file, Cross-device)</title>
   <style>
-    body { display: flex; justify-content: center; align-items: center; height: 100vh; background: #222; margin: 0; }
-    canvas { background: #111; border: 2px solid #0f0; }
-    #controls { position: absolute; bottom: 20px; display: flex; gap: 10px; }
-    button { padding: 15px; font-size: 18px; border: none; border-radius: 8px; background: #0f0; color: #000; font-weight: bold; }
+    :root{ --bg:#0b1220; --panel:#0f1724; --accent:#22c55e; --muted:#9ca3af; }
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#02040a 0%,#071028 100%);color:#e6eef8}
+    .wrap{width:100%;max-width:900px;padding:18px;box-sizing:border-box}
+
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{background:var(--panel);border:1px solid rgba(255,255,255,0.04);color:inherit;padding:8px 10px;border-radius:8px;font-size:14px}
+
+    .game-area{position:relative;border-radius:14px;overflow:hidden;background:radial-gradient(circle at 30% 20%, rgba(255,255,255,0.02), transparent 10%), #081022;padding:12px}
+    canvas{display:block;width:100%;height:auto;border-radius:8px;background:transparent}
+
+    .hud{display:flex;gap:12px;align-items:center;margin-top:8px}
+    .badge{background:rgba(255,255,255,0.02);padding:8px 10px;border-radius:10px;font-size:14px;color:var(--muted)}
+
+    /* mobile on-screen arrows */
+    .dpad{position:absolute;right:12px;bottom:12px;display:none;gap:8px}
+    .dpad .row{display:flex;gap:8px}
+    .btn-arrow{width:56px;height:56px;border-radius:12px;background:rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:center;font-size:20px;user-select:none}
+
+    /* small screens show dpad */
+    @media (max-width:700px){
+      .dpad{display:flex}
+      .wrap{padding:10px}
+    }
+
+    /* footer note */
+    .note{margin-top:10px;color:var(--muted);font-size:13px}
   </style>
 </head>
 <body>
-  <canvas id="game" width="400" height="400"></canvas>
-  <div id="controls">
-    <button onclick="setDirection('LEFT')">⬅️</button>
-    <button onclick="setDirection('UP')">⬆️</button>
-    <button onclick="setDirection('DOWN')">⬇️</button>
-    <button onclick="setDirection('RIGHT')">➡️</button>
+  <div class="wrap">
+    <header>
+      <h1>Snake — Con rắn (HTML5, chạy trên mọi thiết bị)</h1>
+      <div class="controls">
+        <button id="btnRestart">Khởi động lại</button>
+        <button id="btnPause">Tạm dừng</button>
+        <button id="btnFullscreen">Toàn màn hình</button>
+      </div>
+    </header>
+
+    <div class="game-area">
+      <canvas id="game"></canvas>
+
+      <div class="dpad" id="dpad">
+        <div class="row"><div class="btn-arrow" data-dir="up">▲</div></div>
+        <div class="row"><div class="btn-arrow" data-dir="left">◀</div><div style="width:8px"></div><div class="btn-arrow" data-dir="right">▶</div></div>
+        <div class="row"><div class="btn-arrow" data-dir="down">▼</div></div>
+      </div>
+    </div>
+
+    <div class="hud">
+      <div class="badge">Điểm: <span id="score">0</span></div>
+      <div class="badge">Cao nhất: <span id="best">0</span></div>
+      <div class="badge">Tốc độ: <span id="speed">10</span></div>
+    </div>
+
+    <div class="note">Hướng dẫn: Dùng phím mũi tên / WASD trên máy tính, hoặc vuốt / nút điều hướng ở điện thoại. Lưu điểm tự động.</div>
   </div>
 
   <script>
-    const canvas = document.getElementById('game');
-    const ctx = canvas.getContext('2d');
-    const box = 20;
-    let snake = [{x: 9 * box, y: 10 * box}];
-    let direction = null;
-    let food = { x: Math.floor(Math.random()*19+1) * box, y: Math.floor(Math.random()*19+1) * box };
-    let score = 0;
+    // Single-file snake game
+    (function(){
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const scoreEl = document.getElementById('score');
+      const bestEl = document.getElementById('best');
+      const speedEl = document.getElementById('speed');
+      const btnPause = document.getElementById('btnPause');
+      const btnRestart = document.getElementById('btnRestart');
+      const btnFullscreen = document.getElementById('btnFullscreen');
 
-    document.addEventListener("keydown", dir);
-    function dir(event) {
-      if(event.keyCode == 37 && direction != "RIGHT") direction = "LEFT";
-      else if(event.keyCode == 38 && direction != "DOWN") direction = "UP";
-      else if(event.keyCode == 39 && direction != "LEFT") direction = "RIGHT";
-      else if(event.keyCode == 40 && direction != "UP") direction = "DOWN";
-    }
+      // Config
+      let gridSize = 20; // number of cells on the smaller axis
+      let cellSize = 24; // set by resize()
+      let cols = 20, rows = 20;
+      let speed = 10; // steps per second
 
-    function setDirection(dir) {
-      if(dir == "LEFT" && direction != "RIGHT") direction = "LEFT";
-      else if(dir == "UP" && direction != "DOWN") direction = "UP";
-      else if(dir == "RIGHT" && direction != "LEFT") direction = "RIGHT";
-      else if(dir == "DOWN" && direction != "UP") direction = "DOWN";
-    }
+      let snake = [];
+      let dir = {x:1,y:0};
+      let nextDir = null;
+      let food = null;
+      let lastStep = 0;
+      let score = 0;
+      let best = parseInt(localStorage.getItem('snake_best')||'0',10);
+      let paused = false;
+      let gameOver = false;
 
-    function draw() {
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, 400, 400);
+      bestEl.textContent = best;
+      scoreEl.textContent = '0';
+      speedEl.textContent = speed;
 
-      for(let i = 0; i < snake.length; i++) {
-        ctx.fillStyle = (i == 0) ? "lime" : "white";
-        ctx.fillRect(snake[i].x, snake[i].y, box, box);
-        ctx.strokeStyle = "#111";
-        ctx.strokeRect(snake[i].x, snake[i].y, box, box);
+      function resize(){
+        const DPR = Math.max(window.devicePixelRatio||1,1);
+        const maxWidth = Math.min(window.innerWidth, 900) - 40; // padding
+        const maxHeight = Math.max(window.innerHeight - 200, 260);
+        const size = Math.min(maxWidth, maxHeight);
+
+        // set grid based on orientation and available size
+        cols = Math.max(10, Math.floor(size / cellSize));
+        rows = cols;
+        // adapt cell size to fit nicely
+        cellSize = Math.floor(size / cols);
+        canvas.width = cols * cellSize * DPR;
+        canvas.height = rows * cellSize * DPR;
+        canvas.style.width = (cols*cellSize) + 'px';
+        canvas.style.height = (rows*cellSize) + 'px';
+        ctx.setTransform(DPR,0,0,DPR,0,0);
+
+        draw();
       }
 
-      ctx.fillStyle = "red";
-      ctx.fillRect(food.x, food.y, box, box);
-
-      let snakeX = snake[0].x;
-      let snakeY = snake[0].y;
-
-      if(direction == "LEFT") snakeX -= box;
-      if(direction == "UP") snakeY -= box;
-      if(direction == "RIGHT") snakeX += box;
-      if(direction == "DOWN") snakeY += box;
-
-      if(snakeX == food.x && snakeY == food.y) {
-        score++;
-        food = { x: Math.floor(Math.random()*19+1) * box, y: Math.floor(Math.random()*19+1) * box };
-      } else {
-        snake.pop();
+      function newGame(){
+        snake = [{x:Math.floor(cols/2), y:Math.floor(rows/2)}];
+        dir = {x:1,y:0};
+        nextDir = null;
+        score = 0;
+        gameOver = false;
+        placeFood();
+        scoreEl.textContent = score;
+        draw();
       }
 
-      let newHead = {x: snakeX, y: snakeY};
-
-      if(snakeX < 0 || snakeY < 0 || snakeX >= 400 || snakeY >= 400 || collision(newHead, snake)) {
-        clearInterval(game);
-        alert("Game Over! Score: " + score);
+      function placeFood(){
+        let attempts = 0;
+        do{
+          food = {x: Math.floor(Math.random()*cols), y: Math.floor(Math.random()*rows)};
+          attempts++;
+        }while(snake.some(s=>s.x===food.x && s.y===food.y) && attempts < 2000);
       }
 
-      snake.unshift(newHead);
+      function step(){
+        if(paused || gameOver) return;
+        // update direction
+        if(nextDir){
+          // prevent reversing directly
+          if(!(nextDir.x === -dir.x && nextDir.y === -dir.y)) dir = nextDir;
+          nextDir = null;
+        }
 
-      ctx.fillStyle = "white";
-      ctx.font = "20px Arial";
-      ctx.fillText("Score: " + score, box, 20);
-    }
+        const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+        // wrap-around
+        head.x = (head.x + cols) % cols;
+        head.y = (head.y + rows) % rows;
 
-    function collision(head, array) {
-      for(let i = 0; i < array.length; i++) {
-        if(head.x == array[i].x && head.y == array[i].y) return true;
+        // collision with self
+        if(snake.some(s=>s.x===head.x && s.y===head.y)){
+          // game over
+          gameOver = true;
+          paused = true;
+          if(score > best){ best = score; localStorage.setItem('snake_best', best); bestEl.textContent = best; }
+          setTimeout(()=>{
+            // flash or simple alert
+            // small in-page animation
+            for(let i=0;i<6;i++) setTimeout(()=> draw(true), i*80);
+          }, 100);
+          return;
+        }
+
+        snake.unshift(head);
+        if(food && head.x === food.x && head.y === food.y){
+          score += 1;
+          scoreEl.textContent = score;
+          placeFood();
+        }else{
+          snake.pop();
+        }
       }
-      return false;
-    }
 
-    let game = setInterval(draw, 150);
+      function draw(flash){
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        // background grid
+        ctx.fillStyle = '#06101b';
+        ctx.fillRect(0,0,cols*cellSize, rows*cellSize);
+
+        // draw food
+        if(food){
+          drawCell(food.x, food.y, '#ff3b3b');
+        }
+
+        // draw snake
+        for(let i=snake.length-1;i>=0;i--){
+          const s = snake[i];
+          const shade = i===0 ? '#c6ffda' : (i%2? '#22c55e':'#1b9a4a');
+          drawCell(s.x, s.y, shade);
+        }
+
+        if(gameOver){
+          ctx.fillStyle = 'rgba(0,0,0,0.5)';
+          ctx.fillRect(0,0,cols*cellSize, rows*cellSize);
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 22px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Game Over', (cols*cellSize)/2, (rows*cellSize)/2 - 10);
+          ctx.font = '16px sans-serif';
+          ctx.fillText('Nhấn Khởi động lại để chơi tiếp', (cols*cellSize)/2, (rows*cellSize)/2 + 18);
+        }
+
+        if(flash){
+          // quick red overlay
+          ctx.fillStyle = 'rgba(255,255,255,0.06)';
+          ctx.fillRect(0,0,cols*cellSize,rows*cellSize);
+        }
+      }
+
+      function drawCell(x,y,color){
+        const pad = Math.max(1, Math.floor(cellSize*0.06));
+        const xPx = x*cellSize + pad;
+        const yPx = y*cellSize + pad;
+        const size = cellSize - pad*2;
+        ctx.fillStyle = color;
+        roundRect(ctx, xPx, yPx, size, size, Math.max(2, cellSize*0.12));
+        ctx.fill();
+      }
+
+      function roundRect(ctx,x,y,w,h,r){
+        const rad = typeof r === 'number' ? r : 8;
+        ctx.beginPath();
+        ctx.moveTo(x+rad,y);
+        ctx.arcTo(x+w,y,x+w,y+h,rad);
+        ctx.arcTo(x+w,y+h,x,y+h,rad);
+        ctx.arcTo(x,y+h,x,y,rad);
+        ctx.arcTo(x,y,x+w,y,rad);
+        ctx.closePath();
+      }
+
+      // Main loop using rAF but stepping at fixed speed
+      function loop(ts){
+        if(!lastStep) lastStep = ts;
+        const elapsed = (ts - lastStep) / 1000;
+        if(elapsed > 1/speed){
+          step();
+          draw();
+          lastStep = ts;
+        }
+        requestAnimationFrame(loop);
+      }
+
+      // Input: keyboard
+      window.addEventListener('keydown', (e)=>{
+        if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d','W','A','S','D'].includes(e.key)){
+          e.preventDefault();
+          const map = {ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0},
+                       w:{x:0,y:-1},s:{x:0,y:1},a:{x:-1,y:0},d:{x:1,y:0},W:{x:0,y:-1},S:{x:0,y:1},A:{x:-1,y:0},D:{x:1,y:0}};
+          nextDir = map[e.key];
+        }
+        if(e.key === ' '){ // space to pause
+          togglePause();
+        }
+      });
+
+      // on-screen buttons
+      document.getElementById('dpad').addEventListener('click', (ev)=>{
+        const t = ev.target.closest('.btn-arrow');
+        if(!t) return;
+        const d = t.getAttribute('data-dir');
+        const m = {up:{x:0,y:-1},down:{x:0,y:1},left:{x:-1,y:0},right:{x:1,y:0}}[d];
+        if(m) nextDir = m;
+      });
+
+      // swipe controls
+      let touchStart = null;
+      window.addEventListener('touchstart', (e)=>{
+        if(e.touches && e.touches[0]) touchStart = {x:e.touches[0].clientX, y:e.touches[0].clientY, t:Date.now()};
+      }, {passive:true});
+      window.addEventListener('touchend', (e)=>{
+        if(!touchStart) return;
+        const t = e.changedTouches && e.changedTouches[0];
+        if(!t) return; const dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
+        if(Math.hypot(dx,dy) < 18) { touchStart = null; return; }
+        if(Math.abs(dx) > Math.abs(dy)) nextDir = dx>0? {x:1,y:0} : {x:-1,y:0};
+        else nextDir = dy>0? {x:0,y:1} : {x:0,y:-1};
+        touchStart = null;
+      });
+
+      // buttons
+      btnPause.addEventListener('click', togglePause);
+      btnRestart.addEventListener('click', ()=>{ paused=false; gameOver=false; newGame(); });
+      btnFullscreen.addEventListener('click', ()=>{
+        if(document.fullscreenElement) document.exitFullscreen();
+        else document.documentElement.requestFullscreen();
+      });
+
+      function togglePause(){ paused = !paused; btnPause.textContent = paused? 'Tiếp tục' : 'Tạm dừng'; }
+
+      // allow speed adjust with +/- keys
+      window.addEventListener('keydown', (e)=>{
+        if(e.key === '+' || e.key === '='){ speed = Math.min(30, speed+1); speedEl.textContent = speed; }
+        if(e.key === '-'){ speed = Math.max(4, speed-1); speedEl.textContent = speed; }
+      });
+
+      // initialize
+      function init(){
+        // layout
+        resize();
+        window.addEventListener('resize', ()=>{ resize(); });
+
+        // default start
+        // determine grid cell base size relative to screen
+        cellSize = Math.max(12, Math.floor(Math.min(window.innerWidth, window.innerHeight) / gridSize));
+        newGame();
+        requestAnimationFrame(loop);
+      }
+
+      init();
+    })();
   </script>
 </body>
 </html>
